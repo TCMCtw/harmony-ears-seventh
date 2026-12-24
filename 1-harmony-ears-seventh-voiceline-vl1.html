@@ -47,6 +47,8 @@
     font-size:clamp(24px,4vw,32px);
     margin:0 0 6px;font-weight:700;color:#fff;letter-spacing:.02em;
   }
+  .sing-goal{margin:8px 0 4px;font-size:14px;line-height:1.5;}
+  .sing-goal strong{color:var(--gold);}
   .sub{color:var(--muted);font-size:14px;line-height:1.6;max-width:640px;}
 
   .card{
@@ -180,6 +182,7 @@
     </div>
     <h1 id="txtH1">七和弦泛音音準練習</h1>
     <div class="vl-build">聲線圖測試 1 · Voice line test 1</div>
+    <p class="sing-goal"><strong id="txtSingGoal">這個練習只唱七和弦的七音。</strong> <span id="txtSingHow">先聽示範，再跟唱最後加入的那個音。</span></p>
     <details class="tcmc-help"><summary>說明：練習內容 / About the practice</summary>
 <div class="sub" id="subHeader">大七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音大七度目標（−11.7¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。</div>
 </details>
@@ -284,6 +287,8 @@ const I18N = {
     title: '七和弦泛音音準練習｜TCMC',
     eyebrow: 'TCMC · Harmony Ears',
     h1: '七和弦泛音音準練習',
+    singGoal: '這個練習只唱七和弦的七音。',
+    singHow: '先聽示範，再跟唱最後加入的那個音。',
     subMajor7: '大七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音大七度目標（−11.7¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。',
     subDominant7: '屬七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音屬七度目標（−31.2¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。',
     chordTypeHeader: '和弦類型',
@@ -331,6 +336,8 @@ const I18N = {
     title: 'Harmonic Seventh Pitch Trainer｜TCMC',
     eyebrow: 'TCMC · Harmony Ears',
     h1: 'Harmonic Seventh Pitch Trainer',
+    singGoal: 'Sing only the seventh of the chord.',
+    singHow: 'Listen to the demo, then sing the note that comes in last.',
     subMajor7: 'Major 7th chord · Just Intonation — Listen to the root, then the third (−13.7¢), then the fifth (+2¢) in sequence, then the major-seventh target (−11.7¢). Sing the seventh and watch whether your live pitch line lines up with the gold target line. Tolerance ±6 cents.',
     subDominant7: 'Dominant 7th chord · Just Intonation — Listen to the root, then the third (−13.7¢), then the fifth (+2¢) in sequence, then the dominant/harmonic-seventh target (−31.2¢). Sing the seventh and watch whether your live pitch line lines up with the gold target line. Tolerance ±6 cents.',
     chordTypeHeader: 'Chord Type',
@@ -420,6 +427,8 @@ function applyLang(){
   document.documentElement.lang = state.lang==='zh' ? 'zh-Hant' : 'en';
   document.getElementById('txtEyebrow').textContent = t('eyebrow');
   document.getElementById('txtH1').textContent = t('h1');
+  document.getElementById('txtSingGoal').textContent = t('singGoal');
+  document.getElementById('txtSingHow').textContent = t('singHow');
   document.getElementById('subHeader').textContent = state.chordType==='major7' ? t('subMajor7') : t('subDominant7');
   document.getElementById('txtChordTypeHeader').textContent = t('chordTypeHeader');
   document.getElementById('txtChordMajor7Label').textContent = t('chordMajor7Label');
