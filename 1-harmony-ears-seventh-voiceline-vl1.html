@@ -156,6 +156,7 @@
   .vl-key{display:flex;gap:5px 14px;flex-wrap:wrap;color:var(--paper);font-size:11.5px;margin:0 0 8px;}
   .vl-key span{display:inline-flex;align-items:center;gap:5px;}
   .vl-key i{width:14px;display:inline-block;border-top:2px solid #fff;}
+  .vl-key i.vl-provisional{border-top-style:dashed;border-color:#b7c4c7;}
   .vl-key i.vl-target{border-color:var(--gold);}
   .vl-key i.vl-band{border-top:5px solid #37aa81;}
   .vl-grid{display:grid;grid-template-columns:52px minmax(0,1fr);overflow:hidden;border:1px solid rgba(234,242,241,.15);border-radius:8px;background:#20292d;}
@@ -251,7 +252,7 @@
     </div>
         <section class="vl-summary" id="vlSummary" hidden aria-labelledby="vlTitle">
           <h3 id="vlTitle">聲線圖</h3>
-          <p class="vl-key"><span><i></i><span id="vlSung"></span></span><span><i class="vl-target"></i><span id="vlRef"></span></span><span><i class="vl-band"></i><span id="vlTol"></span></span></p>
+          <p class="vl-key"><span><i></i><span id="vlSung"></span></span><span><i class="vl-provisional"></i><span id="vlProvisional"></span></span><span><i class="vl-target"></i><span id="vlRef"></span></span><span><i class="vl-band"></i><span id="vlTol"></span></span></p>
           <div class="vl-grid">
             <canvas class="vl-axis" id="vlAxis" aria-hidden="true"></canvas>
             <div class="vl-chart-body" id="vlChartBody">
@@ -1055,8 +1056,10 @@ function loopPitch(ts){
     state.centsHistory = [];
   }
 
-  postVLTake.point(ts,point,state.missCount===0);
-  state.trace.push(point);
+  // The rolling chart and the after-take chart share the pitch that was displayed.
+  const frame = {...point, ts, confirmed:point.voiced && state.missCount===0};
+  state.trace.push(frame);
+  postVLTake.point(frame);
   if(state.trace.length > TRACE_MAX) state.trace.shift();
 
   updateReadout(point, rms, clarity);
@@ -1192,21 +1195,22 @@ function drawChart(){
   }
 }
 
-// Post-take copy of confirmed samples from the existing detector. Display only.
+// After-take display of the same pitch frames used by the live chart.
 const postVL = (() => {
   const get = id => document.getElementById('vl'+id);
   const panel = get('Summary'), axis = get('Axis'), canvas = get('Plot'), scroll = get('Scroll');
   const prev = get('Prev'), next = get('Next'), zoom = get('Zoom');
   let take = null, frame = 0, expanded = false, drag = null;
   const lang = () => state.lang === 'en' ? {
-    title:'Voice line', sung:'Sung pitch', ref:'Target', band:'Tolerance', prev:'← Previous', next:'Next →', zoom:'Zoom in', fit:'Fit full take', scroll:'Scroll through the take', sec:'s', intro:'Time starts when the mic begins listening. Gaps are pauses or missing or unconfirmed pitch. Cents are relative to the target.'
+    title:'Voice line', sung:'Confirmed pitch', provisional:'Unconfirmed / held pitch', ref:'Target', band:'Tolerance', prev:'← Previous', next:'Next →', zoom:'Zoom in', fit:'Fit full take', scroll:'Scroll through the take', sec:'s', intro:'The line follows the live chart. Dashed sections show readings that were unconfirmed or briefly held from an earlier moment; gaps are pauses or no pitch. 0¢ is the target.'
   } : {
-    title:'聲線圖', sung:'實唱音高', ref:'目標音', band:'容差', prev:'← 上一段', next:'下一段 →', zoom:'橫向放大', fit:'顯示全段', scroll:'捲動查看整段演唱', sec:' 秒', intro:'時間從麥克風開始聆聽算起。留白是暫停、未偵測到或尚未確認音高。縱軸以目標音為 0¢。'
+    title:'聲線圖', sung:'已確認音高', provisional:'未確認／暫沿用音高', ref:'目標音', band:'容差', prev:'← 上一段', next:'下一段 →', zoom:'橫向放大', fit:'顯示全段', scroll:'捲動查看整段演唱', sec:' 秒', intro:'聲線與即時圖使用同一筆音高。淡虛線是未確認或暫沿用的音高；暫停或沒有音高才留白。0¢ 是目標音。'
   };
   function labels(){
     const l=lang();
     get('Title').textContent=l.title;
     get('Sung').textContent=l.sung;
+    get('Provisional').textContent=l.provisional;
     get('Ref').textContent=take?t(take.note).replace(/ [−+][0-9.]+¢$/, ''):l.ref;
     get('Tol').textContent=l.band+(take?' ±'+take.tol+'¢':'');
     prev.textContent=l.prev; next.textContent=l.next; zoom.textContent=expanded?l.fit:l.zoom;
@@ -1261,17 +1265,28 @@ const postVL = (() => {
     const left=(-margin+offset)/scale-gap,right=(w-margin+offset)/scale+gap;
     let i=0,j=frames.length;
     while(i<j){const m=(i+j)>>1;if(frames[m].t<left)i=m+1;else j=m;}
-    let prior=null;
-    g.lineWidth=1.2;g.lineCap='round';g.lineJoin='round';g.strokeStyle='#fff';g.fillStyle='#fff';
-    g.beginPath();
+    let prior=null, lastPath=null;
+    const solid=new Path2D(), provisional=new Path2D();
     for(;i<frames.length&&frames[i].t<=right;i++){
       const f=frames[i];
-      if(!f.voiced||!Number.isFinite(f.cents)){prior=null;continue;}
+      if(!f.voiced||!Number.isFinite(f.cents)){prior=null;lastPath=null;continue;}
       const px=x(f.t),py=y(f.cents);
-      if(!prior||f.t-prior.t>gap){g.moveTo(px-.45,py);g.lineTo(px+.45,py);} else{g.lineTo(px,py);}
+      if(!prior||f.t-prior.t>gap){
+        const path=f.confirmed?solid:provisional;
+        path.moveTo(px-.5,py);path.lineTo(px+.5,py);
+        lastPath=null;
+      } else {
+        // Mark an edge provisional if either endpoint was unconfirmed or held.
+        const path=f.confirmed&&prior.confirmed?solid:provisional;
+        if(lastPath!==path) path.moveTo(x(prior.t),y(prior.cents));
+        path.lineTo(px,py);
+        lastPath=path;
+      }
       prior=f;
     }
-    g.stroke();g.restore();
+    g.lineWidth=1.5;g.lineCap='round';g.lineJoin='round';
+    g.strokeStyle='#b7c4c7';g.setLineDash([5,3]);g.stroke(provisional);
+    g.strokeStyle='#fff';g.setLineDash([]);g.stroke(solid);g.restore();
     const ideal=55/scale, p=10**Math.floor(Math.log10(ideal));
     const dt=([1,2,5,10].find(n=>n*p>=ideal)||10)*p;
     g.textAlign='center';g.textBaseline='middle';g.fillStyle='#bfd0ce';
@@ -1307,10 +1322,11 @@ const postVLTake = (() => {
     const time=Math.max(points[points.length-1].t,(performance.now()-started)/1000);
     points.push({t:time,voiced:false});
   }
-  function point(ts,p,confirmed){
+  function point(frame){
     if(started===null)return;
-    const voiced=confirmed&&p.voiced&&Number.isFinite(p.cents);
-    points.push({t:Math.max(points.length?points[points.length-1].t:0,(ts-started)/1000),voiced,cents:voiced?p.cents-target:null});
+    const voiced=frame.voiced&&Number.isFinite(frame.cents);
+    points.push({t:Math.max(points.length?points[points.length-1].t:0,(frame.ts-started)/1000),voiced,
+      cents:voiced?frame.cents-target:null,confirmed:frame.confirmed});
   }
   function finish(){pause();const saved=points;points=[];started=null;postVL.show(saved,label,TOLERANCE);}
   return {clear,listen,pause,point,finish};
