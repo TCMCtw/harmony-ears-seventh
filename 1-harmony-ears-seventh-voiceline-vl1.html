@@ -224,7 +224,7 @@
       <button class="btn btn-ghost" id="btnMicToggle" onclick="toggleMic()" disabled>🎤 開啟麥克風</button>
       <div class="status-line">
         <span class="dot" id="micDot"></span>
-        <span id="micText">麥克風未啟用</span>
+        <span id="micText" role="status">麥克風未啟用</span>
       </div>
     </div>
     <div class="seq-status" id="seqStatus">按「開始」依序播放根音、三音、五音，再示範七音目標音。</div>
@@ -304,6 +304,9 @@ const I18N = {
     seventhOff: '播放七音', seventhOn: '停止七音',
     micOff: '開啟麥克風', micOn: '關閉麥克風',
     micNotEnabled: '麥克風未啟用', micListening: '聆聽中',
+    micOpening: '正在開啟麥克風…',
+    micPaused: '已切到背景，麥克風已釋放。',
+    micResumeHint: '麥克風未恢復，請按「開啟麥克風」。若仍無聲，請關閉其他練習分頁再試。',
     micDenied: '無法取得麥克風權限（請於瀏覽器允許，或下載後於本機開啟）',
     seqDefault: '按「開始」依序播放根音、三音、五音，再示範七音目標音。',
     seqStep1: '步驟 1／4：播放根音 Root',
@@ -353,6 +356,9 @@ const I18N = {
     seventhOff: 'Play Seventh', seventhOn: 'Stop Seventh',
     micOff: 'Enable Mic', micOn: 'Disable Mic',
     micNotEnabled: 'Mic not enabled', micListening: 'Listening',
+    micOpening: 'Opening the microphone…',
+    micPaused: 'Microphone released while this tab is in the background.',
+    micResumeHint: 'The microphone did not resume. Press Enable mic. If it still has no input, close other practice tabs and try again.',
     micDenied: 'Mic permission denied (allow it in your browser, or download this file and open it locally)',
     seqDefault: 'Press "Start" to play the root, third, and fifth in sequence, then a demo of the seventh target.',
     seqStep1: 'Step 1/4: playing the root',
@@ -417,6 +423,7 @@ let state = {
   reveal:{root:false,third:false,fifth:false,seventh:false},
   trace:[], inTuneStreak:0,
   listening:false, analyser:null, micStream:null, micSource:null,
+  micWanted:false, micEpoch:0, micOpening:false, pageLeaving:false, micStatusKey:'micNotEnabled', micStatusKind:undefined,
   rafId:null, lastProcess:0, missCount:0, lastGoodPoint:null, centsHistory:[], jumpCandidate:null,
 };
 
@@ -446,8 +453,8 @@ function applyLang(){
   document.getElementById('btnStop').textContent = t('btnStop');
   setToggleLabel('btnChordToggle', state.chordAudible, t('chordOff'), t('chordOn'));
   setToggleLabel('btnSeventhToggle', state.seventhAudible, t('seventhOff'), t('seventhOn'));
-  setToggleLabel('btnMicToggle', state.listening, t('micOff'), t('micOn'));
-  setMicStatus(state.listening ? t('micListening') : t('micNotEnabled'), state.listening ? 'ok' : undefined);
+  updateMicToggleLabel();
+  setMicStatus(t(state.micStatusKey), state.micStatusKind);
   document.getElementById('seqStatus').textContent = state.running ? document.getElementById('seqStatus').textContent : t('seqDefault');
   document.getElementById('txtChartHeader').textContent = t('chartHeader');
   document.getElementById('txtReadoutHz').textContent = t('readoutHz');
@@ -593,14 +600,18 @@ function clearTimers(){ pendingTimers.forEach(id=>clearTimeout(id)); pendingTime
 
 async function startSequence(){
   stopAll();
+  if(!canUseMic()) return;
+  const epoch = state.micEpoch;
   const ctx = await ensureAudioCtx();
+  if(!isCurrentMicRequest(epoch)) return;
   // Request the microphone as early as possible — right when "Start" is pressed —
   // rather than waiting until the demo finishes. On mobile browsers (notably iOS
   // Safari), the audio *output* session often stays in a restricted/quiet mode
   // until the page has requested microphone input at least once. We don't start
   // pitch detection yet (that still waits until after the demo) — we just acquire
   // and hold the stream so the system's audio session is fully "awake" first.
-  await ensureMicStream();
+  await ensureMicStream(epoch);
+  if(!isCurrentMicRequest(epoch)) return;
   state.trace=[];
   state.reveal={root:false,third:false,fifth:false,seventh:false};
   state.inTuneStreak=0;
@@ -672,6 +683,7 @@ async function startSequence(){
   pendingTimers.push(setTimeout(()=>{
     updateStatus(t('seqStep5'));
     duckDrone();
+    state.micWanted = true;
     startListening();
     document.getElementById('btnChordToggle').disabled = false;
     document.getElementById('btnSeventhToggle').disabled = false;
@@ -776,72 +788,111 @@ function stopAll(finishedTake=false){
 
 /* ---------- Mic + pitch detection ---------- */
 function updateMicToggleLabel(){
-  setToggleLabel('btnMicToggle', state.listening, t('micOff'), t('micOn'));
+  setToggleLabel('btnMicToggle', state.listening || state.micOpening, t('micOff'), t('micOn'));
+}
+function showMicStatus(key, kind){
+  state.micStatusKey = key;
+  state.micStatusKind = kind;
+  setMicStatus(t(key), kind);
 }
 function toggleMic(){
-  if(!state.running) return;
-  if(state.listening){
+  if(!state.running || !canUseMic()) return;
+  if(state.listening || state.micOpening){
     stopListening();
   } else {
+    state.micWanted = true;
     startListening();
   }
 }
-async function ensureMicStream(){
-  // Acquire (or reuse) the mic stream without setting up the analyser/pitch-detection
-  // loop — used both for the early "wake the audio session up" call in startSequence()
-  // and by startListening() itself, so permission is only ever requested once per session.
-  if(state.micStream && state.micStream.getAudioTracks().some(tr=>tr.readyState==='live')){
-    return state.micStream;
-  }
+function canUseMic(){ return !document.hidden && !state.pageLeaving; }
+function isCurrentMicRequest(epoch){ return epoch===state.micEpoch && canUseMic(); }
+function stopTracks(stream){ if(stream) stream.getTracks().forEach(track=>track.stop()); }
+async function ensureMicStream(epoch){
+  if(!isCurrentMicRequest(epoch)) return null;
+  // Reuse the early permission/unlock stream only while this page can use it.
+  if(state.micStream?.getAudioTracks().some(track=>track.readyState==='live')) return state.micStream;
   try{
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+    // Permission can resolve after a tab switch or Stop; never keep those stale tracks.
+    if(!isCurrentMicRequest(epoch)){ stopTracks(stream); return null; }
     state.micStream = stream;
     return stream;
-  }catch(err){
-    state.micStream = null;
-    return null;
-  }
+  }catch(err){ return null; }
 }
-async function startListening(){
-  if(state.listening) return;
-  // Optimistic UI: flip the toggle to "on" (square) the instant listening is
-  // requested — whether triggered automatically after the demo or by a manual
-  // click — rather than waiting for the async permission grant to resolve.
-  setToggleLabel('btnMicToggle', true, t('micOff'), t('micOn'));
+async function startListening(restoring=false){
+  if(!state.running || !state.micWanted || state.listening || state.micOpening) return;
+  if(!canUseMic()){ showMicStatus('micPaused','warn'); return; }
+  const epoch = state.micEpoch;
+  state.micOpening = true;
+  updateMicToggleLabel();
+  showMicStatus('micOpening');
+  // Some browsers cannot reopen capture/audio without a new click. Automatic
+  // restore must end with a visible retry instead of hanging on that request.
+  const timeout = restoring ? setTimeout(()=>{
+    if(isCurrentMicRequest(epoch) && state.micOpening) stopListening(false,'micResumeHint','warn');
+  },4500) : null;
   try{
-    const stream = await ensureMicStream();
-    if(!stream) throw new Error('no mic stream');
+    const stream = await ensureMicStream(epoch);
+    if(!isCurrentMicRequest(epoch)) return;
+    const track = stream?.getAudioTracks().find(track=>track.readyState==='live');
+    if(!track) throw new Error('no live mic track');
     const ctx = await ensureAudioCtx();
+    if(!isCurrentMicRequest(epoch)) return;
+    if(ctx.state!=='running' || track.readyState!=='live') throw new Error('mic not ready');
     const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     src.connect(analyser);
     state.analyser = analyser;
     state.micSource = src;
+    state.micOpening = false;
     state.listening = true;
-    setMicStatus(t('micListening'), 'ok');
+    track.addEventListener('ended',()=>{
+      if(isCurrentMicRequest(epoch)) stopListening(false,'micResumeHint','warn');
+    },{once:true});
+    showMicStatus('micListening', 'ok');
     updateMicToggleLabel();
     state.lastProcess = 0;
     state.missCount = 0;
     state.lastGoodPoint = null;
     state.centsHistory = [];
     state.jumpCandidate = null;
-    if(state.running) postVLTake.listen(CENTS.seventh,state.chordType==='major7'?'chartSeventhMajor7':'chartSeventhDominant7');
+    postVLTake.listen(CENTS.seventh,state.chordType==='major7'?'chartSeventhMajor7':'chartSeventhDominant7');
     loopPitch(performance.now());
   }catch(err){
-    setMicStatus(t('micDenied'), 'err');
-    updateMicToggleLabel(); // permission failed — state.listening is still false, so this reverts to triangle
+    if(isCurrentMicRequest(epoch)) stopListening(false, restoring ? 'micResumeHint' : 'micDenied', restoring ? 'warn' : 'err');
+  }finally{
+    if(timeout!==null) clearTimeout(timeout);
   }
 }
-function stopListening(){
-  state.listening=false;
+function stopListening(keepRequest=false, status='micNotEnabled', kind){
+  if(!keepRequest) state.micWanted = false;
+  if(state.listening) postVLTake.pause();
+  state.micEpoch++;
+  state.listening = false;
+  state.micOpening = false;
   if(state.rafId) cancelAnimationFrame(state.rafId);
-  state.rafId=null;
-  if(state.micStream){ state.micStream.getTracks().forEach(tr=>tr.stop()); }
-  state.micStream=null; state.analyser=null;
-  setMicStatus(t('micNotEnabled'));
+  state.rafId = null;
+  if(state.micSource) state.micSource.disconnect();
+  stopTracks(state.micStream);
+  state.micStream = null;
+  state.micSource = null;
+  state.analyser = null;
+  showMicStatus(status, kind);
   updateMicToggleLabel();
 }
+function releaseBackgroundMic(){
+  const resume = state.running && state.micWanted;
+  stopListening(resume, resume ? 'micPaused' : 'micNotEnabled', resume ? 'warn' : undefined);
+}
+function restoreForegroundMic(){
+  if(canUseMic() && state.running && state.micWanted) startListening(true);
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden) releaseBackgroundMic(); else restoreForegroundMic();
+});
+window.addEventListener('pagehide',()=>{ state.pageLeaving = true; releaseBackgroundMic(); });
+window.addEventListener('pageshow',()=>{ state.pageLeaving = false; restoreForegroundMic(); });
 
 function detectPitch(buf, sampleRate, minFreq, maxFreq){
   minFreq = minFreq || 55;
@@ -1262,7 +1313,7 @@ const postVLTake = (() => {
     points.push({t:Math.max(points.length?points[points.length-1].t:0,(ts-started)/1000),voiced,cents:voiced?p.cents-target:null});
   }
   function finish(){pause();const saved=points;points=[];started=null;postVL.show(saved,label,TOLERANCE);}
-  return {clear,listen,point,finish};
+  return {clear,listen,pause,point,finish};
 })();
 
 applyLang();
