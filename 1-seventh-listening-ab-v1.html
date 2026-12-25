@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>C 大七：七音聽感測試</title>
+<style>
+:root{color-scheme:dark;--bg:#202a2d;--panel:#2c383c;--text:#eff6f5;--muted:#becfcd;--line:#496165;--gold:#f3bb62;--teal:#79dbcf}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif;line-height:1.65}main{width:min(100% - 34px,630px);margin:40px auto 52px}.eyebrow{color:var(--teal);margin:0;letter-spacing:.1em;font-size:.79rem;font-weight:700}h1{font-size:clamp(1.5rem,7vw,2.15rem);line-height:1.25;margin:.3em 0}p{margin:.65em 0}.muted{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin:19px 0 13px}.sample{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:.1em;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 13px 13px;color:inherit;font:inherit;cursor:pointer;min-width:0}.sample:hover{border-color:var(--teal)}.sample[aria-pressed="true"]{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold) inset}.letter{color:var(--gold);font-weight:800;font-size:.84rem}.sample b{font-size:1.03rem}.sample small{color:var(--muted);font-size:.83rem}.transport{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}.stop{color:var(--text);background:#344246;border:1px solid var(--line);border-radius:9px;padding:.36em .8em;font:inherit;cursor:pointer}.stop:disabled{opacity:.55;cursor:default}.setting{display:flex;gap:7px;align-items:flex-start;margin:17px 0 21px;color:var(--muted)}input{margin-top:.4em;accent-color:var(--teal);width:1em;height:1em}.steps{border-top:1px solid var(--line);padding-top:14px}.steps h2{margin:0;font-size:1rem}ol{margin:.4em 0 0;padding-left:1.3em}footer{color:var(--muted);font-size:.79rem;margin-top:19px}button:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+@media(max-width:480px){main{margin-top:24px}.grid{gap:8px}.sample{padding:10px}.sample b{font-size:.94rem}}
+</style>
+</head>
+<body><main>
+<p class="eyebrow">泛音七和弦 · 聽感測試</p>
+<h1>C 大七：聽同一個七音</h1>
+<p>男聲七音四段都是 <strong>245.274 Hz</strong>。請戴平常用的耳機，音量先調到舒服，再固定音量比較。</p>
+<div class="grid" aria-label="四段試聽">
+<button type="button" id="A" class="sample" data-tone="A" aria-pressed="false"><span class="letter">▶ A</span><b>七音單播｜大聲</b><small>單播的原音量</small></button>
+<button type="button" id="B" class="sample" data-tone="B" aria-pressed="false"><span class="letter">▶ B</span><b>七音單播｜小聲</b><small>比 A 小 4.1 dB</small></button>
+<button type="button" id="C" class="sample" data-tone="C" aria-pressed="false"><span class="letter">▶ C</span><b>七音加和弦｜小聲</b><small>七音和 B 一樣大聲</small></button>
+<button type="button" id="D" class="sample" data-tone="D" aria-pressed="false"><span class="letter">▶ D</span><b>七音加和弦｜大聲</b><small>七音和 A 一樣大聲</small></button>
+</div>
+<div class="transport"><button type="button" id="stop" class="stop" disabled>■ 停止</button><span id="status" class="muted" role="status">按任一段開始。</span></div>
+<label class="setting"><input type="checkbox" id="match"><span>統一淡入時間（全部 120 毫秒）</span></label>
+<section class="steps"><h2>怎麼比</h2><ol>
+<li>先比 <b>A 和 B</b>：只有七音音量不同。</li>
+<li>勾選「統一淡入時間」，再比 <b>B 和 C</b>、<b>A 和 D</b>：七音音量和淡入相同，只差有沒有其他三音。</li>
+</ol><p class="muted">沒勾選時，單播用 120 毫秒淡入，和弦用 300 毫秒，和練習中一樣。和弦另有 130.813、163.516、196.219 Hz 三音。</p></section>
+<footer>不開麥克風、不錄音、不計分。聽感測試 v1</footer>
+</main>
+<script>
+'use strict';
+const config={A:{level:.32,chord:false},B:{level:.20,chord:false},C:{level:.20,chord:true},D:{level:.32,chord:true}};
+const targetHz=245.274, harmonyHz=[130.813,163.516,196.219], heldSeconds=1.4, release=.14;
+const buttons=[...document.querySelectorAll('[data-tone]')], stop=document.getElementById('stop'), status=document.getElementById('status'), match=document.getElementById('match');
+let context=null, active=null, epoch=0;
+function show(key,text){for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.tone===key));stop.disabled=!key;status.textContent=text;}
+function fadeOut(){const a=active;active=null;if(!a)return;const now=a.ctx.currentTime;const v=a.bus.gain;try{if(v.cancelAndHoldAtTime)v.cancelAndHoldAtTime(now);else{v.cancelScheduledValues(now);v.setValueAtTime(v.value,now);}v.linearRampToValueAtTime(0,now+.025);}catch(e){}for(const o of a.oscs){try{o.stop(now+.031);}catch(e){}}}
+function cancel(text){epoch++;fadeOut();show(null,text);}
+function resume(ctx){if(ctx.state==='running')return Promise.resolve();let timer;return Promise.race([ctx.resume(),new Promise((_,bad)=>{timer=setTimeout(()=>bad(new Error('Audio unavailable')),3000);})]).finally(()=>clearTimeout(timer));}
+async function play(key){
+ const id=++epoch;fadeOut();show(key,'準備播放 '+key+'…');
+ try{
+  if(!context||context.state==='closed')context=new(window.AudioContext||window.webkitAudioContext)();
+  const ctx=context;await resume(ctx);if(id!==epoch)return;
+  if(ctx.state!=='running')throw new Error('Audio unavailable');
+  const spec=config[key], attack=(match.checked||!spec.chord) ? .120 : .300;
+  const t=ctx.currentTime+.055,end=t+attack+heldSeconds+release;
+  const bus=ctx.createGain();bus.connect(ctx.destination);const oscillators=[];const a={ctx,bus,oscs:oscillators};active=a;
+  const notes=[[targetHz,spec.level],...(spec.chord?harmonyHz.map(hz=>[hz,.15]):[])];
+  for(const [frequency,level] of notes){
+   const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=frequency;
+   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+attack);g.gain.setValueAtTime(level,end-release);g.gain.linearRampToValueAtTime(0,end);
+   o.connect(g);g.connect(bus);oscillators.push(o);o.start(t);o.stop(end+.015);
+   o.onended=()=>{o.disconnect();g.disconnect();if(o===oscillators.at(-1)){bus.disconnect();if(active===a){active=null;show(null,key+' 播完。');}}};
+  }
+  show(key,'正在播放 '+key);
+ }catch(e){if(id===epoch)cancel('音訊尚未就緒，請再按一次。');}
+}
+for(const button of buttons)button.addEventListener('click',()=>play(button.dataset.tone));
+stop.addEventListener('click',()=>cancel('已停止。'));
+match.addEventListener('change',()=>cancel(match.checked?'已統一淡入。按任一段試聽。':'已恢復原本淡入。按任一段試聽。'));
+window.addEventListener('pagehide',()=>{cancel('已停止。');if(context&&context.state!=='closed')context.close().catch(()=>{});context=null;});
+</script>
+</body></html>
