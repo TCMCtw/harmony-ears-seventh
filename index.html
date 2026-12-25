@@ -46,6 +46,8 @@
     font-size:clamp(24px,4vw,32px);
     margin:0 0 6px;font-weight:700;color:#fff;letter-spacing:.02em;
   }
+  .sing-goal{margin:8px 0 4px;font-size:14px;line-height:1.5;}
+  .sing-goal strong{color:var(--gold);}
   .sub{color:var(--muted);font-size:14px;line-height:1.6;max-width:640px;}
 
   .card{
@@ -158,6 +160,7 @@
       <button class="lang-btn" id="btnLang" onclick="toggleLang()">EN</button>
     </div>
     <h1 id="txtH1">七和弦泛音音準練習</h1>
+    <p class="sing-goal"><strong id="txtSingGoal">這個練習只唱七和弦的七音。</strong> <span id="txtSingHow">先聽示範，再跟唱最後加入的那個音。</span></p>
     <details class="tcmc-help"><summary>說明：練習內容 / About the practice</summary>
 <div class="sub" id="subHeader">大七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音大七度目標（−11.7¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。</div>
 </details>
@@ -232,7 +235,7 @@
   <footer>
     <span id="txtFooter1">此練習需要麥克風權限以偵測音高。若在對話框內的預覽無法要求權限，請下載此 HTML 檔案後直接用瀏覽器開啟。</span><br>
     <span id="txtFooter2">台灣合唱音樂中心製作 · Harmony Ears</span><br>
-    <span style="opacity:.5;"><span id="txtVersionPrefix">App 版本：</span>v1.0</span><br>
+    <span style="opacity:.5;"><span id="txtVersionPrefix">App 版本：</span>v1.1</span><br>
     <span>© 2026 TCMC · <a href="https://creativecommons.org/licenses/by-nc/4.0/" style="color:inherit">CC BY-NC 4.0</a> · 教學使用不限收費，詳見 <a href="https://tcmctw.github.io/" style="color:inherit">tcmctw.github.io</a></span>
   </footer>
 
@@ -245,6 +248,8 @@ const I18N = {
     title: '七和弦泛音音準練習｜TCMC',
     eyebrow: 'TCMC · Harmony Ears',
     h1: '七和弦泛音音準練習',
+    singGoal: '這個練習只唱七和弦的七音。',
+    singHow: '先聽示範，再跟唱最後加入的那個音。',
     subMajor7: '大七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音大七度目標（−11.7¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。',
     subDominant7: '屬七和弦・純律（Just Intonation）— 依序聽根音、泛音三音（−13.7¢）、泛音五音（+2¢），再聽泛音屬七度目標（−31.2¢），接著開口唱七音，看即時音高線能否對齊七音的目標粗線。容忍度 ±6 音分。',
     chordTypeHeader: '和弦類型',
@@ -292,6 +297,8 @@ const I18N = {
     title: 'Harmonic Seventh Pitch Trainer｜TCMC',
     eyebrow: 'TCMC · Harmony Ears',
     h1: 'Harmonic Seventh Pitch Trainer',
+    singGoal: 'Sing only the seventh of the chord.',
+    singHow: 'Listen to the demo, then sing the note that comes in last.',
     subMajor7: 'Major 7th chord · Just Intonation — Listen to the root, then the third (−13.7¢), then the fifth (+2¢) in sequence, then the major-seventh target (−11.7¢). Sing the seventh and watch whether your live pitch line lines up with the gold target line. Tolerance ±6 cents.',
     subDominant7: 'Dominant 7th chord · Just Intonation — Listen to the root, then the third (−13.7¢), then the fifth (+2¢) in sequence, then the dominant/harmonic-seventh target (−31.2¢). Sing the seventh and watch whether your live pitch line lines up with the gold target line. Tolerance ±6 cents.',
     chordTypeHeader: 'Chord Type',
@@ -364,6 +371,7 @@ const CENTS = {
 const TOLERANCE = 6; // cents
 const TRACE_MAX = 260;
 
+let practiceEpoch=0, practicePreparing=false;
 let state = {
   keyIndex:0, voice:'female', chordType:'major7', lang:'zh',
   running:false, audioCtx:null, nodes:{}, freqs:null,
@@ -380,6 +388,8 @@ function applyLang(){
   document.documentElement.lang = state.lang==='zh' ? 'zh-Hant' : 'en';
   document.getElementById('txtEyebrow').textContent = t('eyebrow');
   document.getElementById('txtH1').textContent = t('h1');
+  document.getElementById('txtSingGoal').textContent = t('singGoal');
+  document.getElementById('txtSingHow').textContent = t('singHow');
   document.getElementById('subHeader').textContent = state.chordType==='major7' ? t('subMajor7') : t('subDominant7');
   document.getElementById('txtChordTypeHeader').textContent = t('chordTypeHeader');
   document.getElementById('txtChordMajor7Label').textContent = t('chordMajor7Label');
@@ -434,18 +444,18 @@ KEYS.forEach((k,i)=>{
 });
 
 function setKey(i){
-  if(state.running) stopAll();
+  if(state.running||practicePreparing) stopAll();
   state.keyIndex = i;
   document.querySelectorAll('.key-btn').forEach((el,idx)=>el.classList.toggle('active', idx===i));
 }
 function setVoice(v){
-  if(state.running) stopAll();
+  if(state.running||practicePreparing) stopAll();
   state.voice = v;
   document.getElementById('voiceFemale').classList.toggle('active', v==='female');
   document.getElementById('voiceMale').classList.toggle('active', v==='male');
 }
 function setChordType(ct){
-  if(state.running) stopAll();
+  if(state.running||practicePreparing) stopAll();
   state.chordType = ct;
   document.getElementById('chordMajor7').classList.toggle('active', ct==='major7');
   document.getElementById('chordDominant7').classList.toggle('active', ct==='dominant7');
@@ -539,16 +549,58 @@ function currentRootFreq(){
 let pendingTimers = [];
 function clearTimers(){ pendingTimers.forEach(id=>clearTimeout(id)); pendingTimers=[]; }
 
+function freshPracticeContext(){
+  const old=state.audioCtx;
+  if(old&&old.state!=='closed'){try{Promise.resolve(old.close()).catch(()=>{});}catch(e){}}
+  state.audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  return state.audioCtx;
+}
+async function resumePracticeContext(ctx){
+  if(ctx.state==='running') return;
+  let timer;
+  try{await Promise.race([ctx.resume(),new Promise((_,fail)=>{timer=setTimeout(()=>fail(new Error('Audio was not ready')),3500);})]);}
+  finally{clearTimeout(timer);}
+}
+async function preparePracticeOutput(ctx,valid,holdMs){
+  const prime=ctx.createBufferSource(); prime.buffer=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.15),ctx.sampleRate);
+  prime.connect(ctx.destination); prime.onended=()=>prime.disconnect(); prime.start();
+  let w=performance.now(), a=ctx.currentTime, ready=0, samples=0;
+  const expires=w+8000;
+  while(valid()&&w<expires){
+    await new Promise(resolve=>setTimeout(resolve,45)); if(!valid()) return false;
+    const n=performance.now(), t=ctx.currentTime, dw=n-w, da=(t-a)*1000;
+    if(ctx.state==='running'&&da>0&&dw>0&&dw<180&&Math.abs(da-dw)<=Math.max(15,dw*.23)){ready+=dw;samples++;}
+    else {ready=0;samples=0;}
+    w=n;a=t;if(ready>=holdMs&&samples>=8)return true;
+  }
+  return false;
+}
+function practiceStatusPending(){updateStatus(state.lang==='zh'?'正在準備音訊……':'Getting audio ready…');}
+function practiceStatusRetry(){updateStatus(state.lang==='zh'?'音訊尚未就緒。請再按一次「開始」。':'Audio is not ready. Press Start again.');}
 async function startSequence(){
+  if(practicePreparing||state.running) return;
   stopAll();
-  const ctx = await ensureAudioCtx();
-  // Request the microphone as early as possible — right when "Start" is pressed —
-  // rather than waiting until the demo finishes. On mobile browsers (notably iOS
-  // Safari), the audio *output* session often stays in a restricted/quiet mode
-  // until the page has requested microphone input at least once. We don't start
-  // pitch detection yet (that still waits until after the demo) — we just acquire
-  // and hold the stream so the system's audio session is fully "awake" first.
-  await ensureMicStream();
+  const epoch=practiceEpoch;
+  const valid=()=>epoch===practiceEpoch;
+  practicePreparing=true;
+  setButtonsRunning(true);
+  practiceStatusPending();
+  let ctx;
+  try{
+    ctx=freshPracticeContext();
+    await resumePracticeContext(ctx);
+    if(!valid()) return;
+    const stream=await ensureMicStream(valid);
+    if(!valid()) return;
+    await resumePracticeContext(ctx);
+    if(!valid()) return;
+    if(!await preparePracticeOutput(ctx,valid,stream?1500:1100)){
+      if(valid()){stopAll();practiceStatusRetry();}
+      return;
+    }
+  }catch(e){if(valid()){stopAll();practiceStatusRetry();}return;}
+  practicePreparing=false;
+
   state.trace=[];
   state.reveal={root:false,third:false,fifth:false,seventh:false};
   state.inTuneStreak=0;
@@ -700,6 +752,7 @@ async function toggleSeventh(){
 }
 
 function stopAll(){
+  practiceEpoch++; practicePreparing=false;
   clearTimers();
   const ctx = state.audioCtx;
   if(ctx && state.nodes){
@@ -733,7 +786,7 @@ function toggleMic(){
     startListening();
   }
 }
-async function ensureMicStream(){
+async function ensureMicStream(valid=()=>true){
   // Acquire (or reuse) the mic stream without setting up the analyser/pitch-detection
   // loop — used both for the early "wake the audio session up" call in startSequence()
   // and by startListening() itself, so permission is only ever requested once per session.
@@ -742,23 +795,27 @@ async function ensureMicStream(){
   }
   try{
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+    if(!valid()){stream.getTracks().forEach(track=>track.stop());return null;}
     state.micStream = stream;
     return stream;
   }catch(err){
-    state.micStream = null;
+    if(valid()) state.micStream = null;
     return null;
   }
 }
 async function startListening(){
   if(state.listening) return;
+  const epoch=practiceEpoch, valid=()=>epoch===practiceEpoch&&state.running;
   // Optimistic UI: flip the toggle to "on" (square) the instant listening is
   // requested — whether triggered automatically after the demo or by a manual
   // click — rather than waiting for the async permission grant to resolve.
   setToggleLabel('btnMicToggle', true, t('micOff'), t('micOn'));
   try{
-    const stream = await ensureMicStream();
+    const stream = await ensureMicStream(valid);
+    if(!valid()) return;
     if(!stream) throw new Error('no mic stream');
     const ctx = await ensureAudioCtx();
+    if(!valid()) return;
     const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
@@ -775,6 +832,7 @@ async function startListening(){
     state.jumpCandidate = null;
     loopPitch(performance.now());
   }catch(err){
+    if(!valid()) return;
     setMicStatus(t('micDenied'), 'err');
     updateMicToggleLabel(); // permission failed — state.listening is still false, so this reverts to triangle
   }
@@ -784,6 +842,7 @@ function stopListening(){
   if(state.rafId) cancelAnimationFrame(state.rafId);
   state.rafId=null;
   if(state.micStream){ state.micStream.getTracks().forEach(tr=>tr.stop()); }
+  if(state.micSource){try{state.micSource.disconnect();}catch(e){} state.micSource=null;}
   state.micStream=null; state.analyser=null;
   setMicStatus(t('micNotEnabled'));
   updateMicToggleLabel();
